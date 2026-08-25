@@ -1,0 +1,19 @@
+# ---- Python ----
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# ---- Heavy / regenerable (rebuild with `python run.py offline`) ----
+.cache/                 # model weights + HF cache (GBs)
+data/                   # raw docs, parsed text, chunks, embeddings, faiss index
+stress/corpus/          # generated adversarial corpus (~158MB)
+stress/out/             # stress-test outputs
+
+# ---- OS / editor / local tooling ----
+.DS_Store
+.claude/
+
+# ---- YouTube / presentation assets (visual B-roll made for the video) ----
+docs/*.html                     # diagrams/animations built for the video
+docs/shots/                     # screenshots for the blog/video

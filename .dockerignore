@@ -1,0 +1,17 @@
+# Keep the image small and builds fast. Data + caches come from volumes at runtime.
+.venv/
+data/
+.cache/
+docs/
+stress/corpus/
+stress/out/
+*.md
+.git/
+.gitignore
+__pycache__/
+**/__pycache__/
+*.pyc
+.DS_Store
+# monitoring config is mounted into prometheus/grafana, not baked into the app image
+deploy/prometheus/
+deploy/grafana/

@@ -1,0 +1,4 @@
+# Extra deps only the containerized services need (on top of ../requirements.txt).
+prometheus-client==0.21.1   # push batch metrics + expose /metrics
+fastapi==0.115.6            # query-api service
+uvicorn[standard]==0.34.0   # ASGI server for query-api

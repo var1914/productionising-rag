@@ -1,0 +1,98 @@
+name: rag-pipeline
+
+# Shared config for every stage container (same image, different command).
+x-stage-common: &stage-common
+  build:
+    context: ..                       # repo root — Dockerfile needs src/, config.py, etc.
+    dockerfile: deploy/Dockerfile
+  image: rag-pipeline:latest
+  environment:
+    PUSHGATEWAY: pushgateway:9091
+    HF_HOME: /app/.cache/huggingface
+    OMP_NUM_THREADS: "8"   # Linux has no macOS OpenMP crash → use the cores (10 avail)
+  volumes:
+    - ragdata:/app/data               # stage handoff: each stage reads prev, writes next
+    - hfcache:/app/.cache/huggingface # model weights downloaded once (embed), reused (query)
+  restart: "no"                       # batch jobs run once and exit
+
+services:
+  # ---------------- monitoring backbone ----------------
+  pushgateway:
+    image: prom/pushgateway:v1.10.0
+    ports: ["9091:9091"]
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports: ["9090:9090"]
+    depends_on: [pushgateway]
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_AUTH_ANONYMOUS_ENABLED: "true"     # open the dashboard without login (demo)
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning
+      - ./grafana/dashboards:/var/lib/grafana/dashboards
+    ports: ["3000:3000"]
+    depends_on: [prometheus]
+
+  # ---------------- offline pipeline: ordered batch jobs ----------------
+  # Each waits for the previous to finish successfully → a real pipeline DAG.
+  ingest:
+    <<: *stage-common
+    command: ["python", "deploy/run_stage.py", "ingest"]
+    depends_on:
+      pushgateway: {condition: service_started}
+
+  parse:
+    <<: *stage-common
+    command: ["python", "deploy/run_stage.py", "parse"]
+    depends_on:
+      ingest: {condition: service_completed_successfully}
+
+  chunk:
+    <<: *stage-common
+    command: ["python", "deploy/run_stage.py", "chunk"]
+    depends_on:
+      parse: {condition: service_completed_successfully}
+
+  embed:
+    <<: *stage-common
+    command: ["python", "deploy/run_stage.py", "embed"]
+    depends_on:
+      chunk: {condition: service_completed_successfully}
+
+  index:
+    <<: *stage-common
+    command: ["python", "deploy/run_stage.py", "index"]
+    depends_on:
+      embed: {condition: service_completed_successfully}
+
+  # ---------------- chaos / stress test (opt-in: --profile chaos) ----------------
+  # Generates the adversarial corpus and runs it through the real parser+chunker,
+  # pushing failure metrics to the gateway → the "RAG Pipeline — Chaos" dashboard.
+  # Run: docker compose --profile chaos run --rm stress
+  stress:
+    <<: *stage-common
+    command: ["sh", "-c", "python stress/generate_corpus.py && python stress/stress_test.py"]
+    profiles: ["chaos"]
+    depends_on:
+      pushgateway: {condition: service_started}
+
+  # ---------------- online service (scraped, stays up) ----------------
+  query-api:
+    <<: *stage-common
+    command: ["python", "-m", "uvicorn", "deploy.query_service:app",
+              "--host", "0.0.0.0", "--port", "8000"]
+    ports: ["8000:8000"]
+    restart: unless-stopped
+    depends_on:
+      index: {condition: service_completed_successfully}
+
+volumes:
+  ragdata:
+  hfcache:
